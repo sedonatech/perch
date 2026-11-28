@@ -42,9 +42,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 
 /* A café on the map: its front, standing at its address */
-.shop { display: block; width: 72px; text-align: center; }
+.shop { display: block; width: max-content; text-align: center; }
 .shop__body { display: block; transition: transform 0.2s ease, opacity 0.25s ease; transform-origin: 50% 100%; }
-.shop img { display: block; width: 100%; height: auto; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18)); }
+.shop img { display: block; height: 64px; width: auto; margin: 0 auto; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18)); }
 .shop__tag {
   display: inline-block;
   margin-top: 4px;

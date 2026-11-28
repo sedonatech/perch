@@ -220,11 +220,19 @@
 
   function initMap() {
     if (!window.maplibregl) return;
+    const start = cafes.length
+      ? {
+          bounds: [
+            [Math.min(...cafes.map((c) => c.lng)), Math.min(...cafes.map((c) => c.lat))],
+            [Math.max(...cafes.map((c) => c.lng)), Math.max(...cafes.map((c) => c.lat))],
+          ],
+          fitBoundsOptions: { padding: padding(), maxZoom: 15 },
+        }
+      : { center: [-0.115, 51.515], zoom: 12.6 };
     map = new maplibregl.Map({
       container: "map",
       style: "https://tiles.openfreemap.org/styles/positron",
-      center: [-0.115, 51.515],
-      zoom: 12.6,
+      ...start,
       attributionControl: { compact: true },
       dragRotate: false,
       pitchWithRotate: false,
