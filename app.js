@@ -208,7 +208,7 @@
   function padding() {
     return wide()
       ? { top: 90, bottom: 90, left: 480, right: 90 }
-      : { top: 170, bottom: 90, left: 56, right: 56 };
+      : { top: 240, bottom: 80, left: 84, right: 84 };
   }
 
   function fit() {

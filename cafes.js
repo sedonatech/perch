@@ -44,6 +44,20 @@ window.PERCH = {
         sat: [["06:30", "20:00"]], sun: [["06:30", "20:00"]]
       },
       laptop: { default: true }
+    },
+    {
+      id: "kayu-cafe",
+      name: "KAYU Café",
+      area: "Mayfair",
+      address: "19 Brook's Mews, W1K 4DZ",
+      lat: 51.512153, lng: -0.147321,
+      facade: "facades/kayu-cafe",
+      hours: {
+        mon: [["07:00", "22:00"]], tue: [["07:00", "22:00"]], wed: [["07:00", "22:00"]],
+        thu: [["07:00", "22:00"]], fri: [["07:00", "22:00"]],
+        sat: [["07:00", "22:00"]], sun: [["07:00", "22:00"]]
+      },
+      laptop: { default: true }
     }
   ]
 };
