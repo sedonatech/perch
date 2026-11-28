@@ -44,7 +44,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* A café on the map: its front, standing at its address */
 .shop { display: block; width: max-content; text-align: center; }
 .shop__body { display: block; transition: transform 0.2s ease, opacity 0.25s ease; transform-origin: 50% 100%; }
-.shop img { display: block; height: 64px; width: auto; margin: 0 auto; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18)); }
+.shop img { display: block; height: var(--fh, 64px); width: auto; margin: 0 auto; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18)); }
 .shop__tag {
   display: inline-block;
   margin-top: 4px;
@@ -144,6 +144,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .sheet__state { margin: 3px 0 0; font-size: 15px; color: var(--faded); }
 .sheet__state.is-on { color: var(--ink); }
 .sheet__example { color: var(--faded); }
+.sheet__source { margin: 4px 0 0; font-size: 13px; color: var(--faded); }
+.shop.is-untried:not(.is-off) .shop__tag { font-weight: 400; color: var(--faded); }
 
 .week { list-style: none; margin: 20px 0 0; padding: 0; }
 .week li {

@@ -20,7 +20,7 @@
         { days: ["sat", "sun"], allowed: false },
         { days: ["sat"], from: "08:00", to: "12:00", allowed: true }
       ]
-    },
+    },                                    // laptop: { unknown: true } = rule still to check (shown grey, "To check")
     wifi: "Good", sockets: "A few", noise: "Calm", coffee: "Great flat white",  // all optional
     note: "Own words about the place",                                         // optional
     visited: "2026-11-25"
@@ -73,6 +73,40 @@ window.PERCH = {
       },
       laptop: { default: true },
       note: "Café and bar of Tempo Golf Club"
+    },
+    {
+      id: "stillroom-chelsea",
+      name: "Stillroom",
+      area: "Chelsea",
+      address: "55 Old Church Street, SW3 5BS",
+      lat: 51.4848231, lng: -0.1727009,
+      facade: "facades/stillroom-chelsea",
+      hours: {
+        mon: [["07:30", "17:00"]], tue: [["07:30", "17:00"]], wed: [["07:30", "17:00"]],
+        thu: [["07:30", "17:00"]], fri: [["07:30", "17:00"]],
+        sat: [["07:30", "17:00"]], sun: [["07:30", "17:00"]]
+      },
+      laptop: {
+        default: true,
+        rules: [
+          { days: ["sat", "sun"], allowed: false },
+          { days: ["mon", "tue", "wed", "thu", "fri"], from: "11:00", to: "15:00", allowed: false }
+        ]
+      }
+    },
+    {
+      id: "watchhouse-tower-bridge",
+      name: "WatchHouse",
+      area: "Tower Bridge",
+      address: "37 Shad Thames, SE1 2NJ",
+      lat: 51.5036514, lng: -0.0744180,
+      facade: "facades/watchhouse-tower-bridge",
+      hours: {
+        mon: [["07:00", "18:00"]], tue: [["07:00", "18:00"]], wed: [["07:00", "18:00"]],
+        thu: [["07:00", "18:00"]], fri: [["07:00", "18:00"]],
+        sat: [["07:30", "18:00"]], sun: [["07:30", "18:00"]]
+      },
+      laptop: { unknown: true }
     }
   ]
 };

@@ -55,6 +55,7 @@
   const isOpen = (c, key, m) => intervals(c, key).some(([s, e]) => m >= s && m < e);
   function laptopOK(c, key, m) {
     const l = c.laptop || {};
+    if (l.unknown) return false; // laptop rule not known yet: never claim it is OK
     let ok = l.default !== false;
     for (const r of l.rules || []) {
       if (r.days && !r.days.includes(key)) continue;
@@ -78,6 +79,7 @@
       if (next) return `Opens at ${fmt(next[0])}`;
       return `Closed at ${fmt(Math.max(...iv.map((x) => x[1])))}`;
     }
+    if (c.laptop && c.laptop.unknown) return "Open, laptop rule to check";
     for (let t = m; t < 1440; t += 5) if (works(c, key, t)) return `Laptops from ${fmt(t)}`;
     let lastEnd = null;
     for (let t = 0; t < m; t += 5) if (works(c, key, t)) lastEnd = t + 5;
@@ -86,6 +88,7 @@
   }
   // Times in a day when the café is open but laptops are not allowed, as text
   function noLaptopText(c, key) {
+    if (c.laptop && c.laptop.unknown) return "";
     const iv = intervals(c, key);
     if (!iv.length) return "";
     const spans = [];
@@ -198,31 +201,48 @@
     declutterQueued = false;
     if (!map) return;
     const GAP = 6;
+    const W = map.getContainer().clientWidth;
     const items = cafes.map((c) => {
       const el = pins.get(c.id);
       const p = map.project([c.lng, c.lat]);
-      return { id: c.id, x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight };
+      return { id: c.id, x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight, cx: p.x };
     }).sort((a, b) => a.x - b.x);
-    const groups = [];
+    const sameRow = (a, b) => Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+    const hits = (a, b) => sameRow(a, b) && a.cx - a.w / 2 < b.cx + b.w / 2 + GAP && a.cx + a.w / 2 > b.cx - b.w / 2 - GAP;
+    // Sweep left to right: push each front right until it touches nothing already placed
+    const placed = [];
     for (const it of items) {
-      const g = groups.find((gr) => gr.some((o) => Math.abs(o.y - it.y) < (o.h + it.h) / 2 && Math.abs(o.x - it.x) < (o.w + it.w) / 2 + GAP));
-      if (g) g.push(it); else groups.push([it]);
-    }
-    for (const g of groups) {
-      if (g.length === 1) { markers.get(g[0].id).setOffset([0, 0]); continue; }
-      const total = g.reduce((sum, it) => sum + it.w, 0) + GAP * (g.length - 1);
-      const mid = g.reduce((sum, it) => sum + it.x, 0) / g.length;
-      const W = map.getContainer().clientWidth;
-      let left = mid - total / 2;
-      if (mid >= 0 && mid <= W) left = Math.min(Math.max(left, 8), Math.max(8, W - 8 - total)); // only nudge groups that are on screen
-      for (const it of g) {
-        const cx = left + it.w / 2;
-        markers.get(it.id).setOffset([Math.round(cx - it.x), 0]);
-        left += it.w + GAP;
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const o of placed) {
+          if (hits(it, o)) { it.cx = o.cx + o.w / 2 + GAP + it.w / 2; moved = true; }
+        }
       }
+      placed.push(it);
+    }
+    // Re-centre each run of touching fronts on its true positions, keep on-screen runs on screen
+    const runs = [];
+    for (const it of placed) {
+      const run = runs.find((r) => r.some((o) => sameRow(o, it) && Math.abs(o.cx - it.cx) <= (o.w + it.w) / 2 + GAP + 1));
+      if (run) run.push(it); else runs.push([it]);
+    }
+    for (const r of runs) {
+      if (r.length > 1) {
+        const shift = r.reduce((s, it) => s + it.x - it.cx, 0) / r.length;
+        r.forEach((it) => { it.cx += shift; });
+        const left = Math.min(...r.map((it) => it.cx - it.w / 2));
+        const right = Math.max(...r.map((it) => it.cx + it.w / 2));
+        const mid = (left + right) / 2;
+        if (mid >= 0 && mid <= W) {
+          const nudge = left < 8 ? 8 - left : right > W - 8 ? W - 8 - right : 0;
+          r.forEach((it) => { it.cx += nudge; });
+        }
+      }
+      r.forEach((it) => markers.get(it.id).setOffset([Math.round(it.cx - it.x), 0]));
     }
   }
-  const queueDeclutter = () => { if (!declutterQueued) { declutterQueued = true; requestAnimationFrame(declutter); } };
+  const queueDeclutter = () => { if (!declutterQueued) { declutterQueued = true; setTimeout(declutter, 16); } };
   const wide = () => window.matchMedia("(min-width: 900px)").matches;
   const front = (c, on) => `${c.facade}-${on ? "day" : "night"}.webp`;
 
@@ -273,6 +293,13 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on("style.load", quietMap);
+    // Fronts grow as you zoom in, like real buildings
+    const sizeFronts = () => {
+      const h = Math.round(Math.min(64, Math.max(34, 34 + (map.getZoom() - 11) * 15)));
+      document.documentElement.style.setProperty("--fh", `${h}px`);
+    };
+    map.on("zoom", sizeFronts);
+    sizeFronts();
     map.on("move", queueDeclutter);
     map.on("load", () => {
       fit();
@@ -287,6 +314,7 @@
       b.className = "shop";
       b.innerHTML = `<span class="shop__body"><img src="${front(c, true)}" alt="" decoding="async"></span><span class="shop__tag"></span>`;
       b.addEventListener("click", (e) => { e.stopPropagation(); openSheet(c.id); });
+      b.querySelector("img").addEventListener("load", queueDeclutter);
       const mk = new maplibregl.Marker({ element: b, anchor: "bottom" }).setLngLat([c.lng, c.lat]).addTo(map);
       pins.set(c.id, b);
       markers.set(c.id, mk);
@@ -303,9 +331,11 @@
       const src = front(c, on);
       if (img.getAttribute("src") !== src) img.setAttribute("src", src);
       b.classList.toggle("is-off", !on);
+      b.classList.toggle("is-untried", c.tried === false);
       b.classList.toggle("is-selected", state.open === c.id);
       b.style.zIndex = state.open === c.id ? "3" : on ? "2" : "1";
-      b.querySelector(".shop__tag").textContent = on ? `until ${fmt(until(c, key, m))}` : c.name;
+      const toCheck = !on && c.laptop && c.laptop.unknown && isOpen(c, key, m);
+      b.querySelector(".shop__tag").textContent = on ? `until ${fmt(until(c, key, m))}` : toCheck ? "To check" : c.name;
       b.setAttribute("aria-label", on ? `${c.name}, laptops OK until ${fmt(until(c, key, m))}` : `${c.name}, not available`);
     }
   }
@@ -332,6 +362,7 @@
       <img class="sheet__front${on ? "" : " is-off"}" src="${front(c, on)}" alt="">
       <h2 class="sheet__name" id="sheetName">${esc(c.name)}</h2>
       <p class="sheet__state${on ? " is-on" : ""}">${esc(state1)}${c.example ? ' <span class="sheet__example">· Example</span>' : ""}</p>
+      ${provenance(c)}
       <ul class="week">${rows}</ul>
       ${notes ? `<ul class="notes">${notes}</ul>` : ""}
       ${c.note ? `<p class="said">${esc(c.note)}</p>` : ""}
@@ -339,6 +370,14 @@
         <span class="where__addr">${esc(where)}</span>
         <a class="go" href="${dir}" target="_blank" rel="noopener">Directions</a>
       </div>`;
+  }
+
+  // Where the facts come from: never present found-online facts as tried ones
+  function provenance(c) {
+    if (c.tried !== false) return "";
+    const lvl = c.laptop && c.laptop.level;
+    const laptop = lvl === "stated" ? "laptop rule from the café" : lvl === "reported" ? "laptop info from reviews" : "laptop rule to check";
+    return `<p class="sheet__source">Not tried yet · ${laptop}</p>`;
   }
 
   function openSheet(id) {
