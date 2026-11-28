@@ -201,27 +201,62 @@
     declutterQueued = false;
     if (!map) return;
     const GAP = 6;
+    const CELL = 150;          // screen cell used to group fronts above street level
+    const STREET_ZOOM = 16.5;  // from here on every front is shown
     const W = map.getContainer().clientWidth;
-    const items = cafes.map((c) => {
+    const { key, m } = ctx();
+    const all = cafes.map((c) => {
       const el = pins.get(c.id);
       const p = map.project([c.lng, c.lat]);
-      return { id: c.id, x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight, cx: p.x };
-    }).sort((a, b) => a.x - b.x);
-    const sameRow = (a, b) => Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+      el.style.visibility = "";
+      el._cluster = null;
+      el.classList.remove("is-cluster");
+      el.querySelector(".shop__count").textContent = "";
+      return { c, el, id: c.id, x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight };
+    });
+
+    // 1. Above street level, fronts in the same screen cell fold into one front with a count
+    let shown = all;
+    if (map.getZoom() < STREET_ZOOM) {
+      const score = (it) => (works(it.c, key, m) ? until(it.c, key, m) : -1);
+      const cells = new Map();
+      for (const it of all) {
+        const k = `${Math.floor(it.x / CELL)}:${Math.floor(it.y / CELL)}`;
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(it);
+      }
+      shown = [];
+      for (const g of cells.values()) {
+        if (g.length === 1) { shown.push(g[0]); continue; }
+        const lead = g.slice().sort((a, b) => score(b) - score(a))[0];
+        g.forEach((it) => { if (it !== lead) it.el.style.visibility = "hidden"; });
+        lead.el._cluster = g.map((it) => it.id);
+        lead.el.classList.add("is-cluster");
+        lead.el.querySelector(".shop__count").textContent = String(g.length);
+        lead.ax = g.reduce((sum, it) => sum + it.x, 0) / g.length;
+        lead.ay = g.reduce((sum, it) => sum + it.y, 0) / g.length;
+        shown.push(lead);
+      }
+    }
+
+    // 2. Whatever still touches is set side by side, like houses on a street
+    shown.forEach((it) => { it.ax = it.ax ?? it.x; it.ay = it.ay ?? it.y; it.cx = it.ax; it.cy = it.ay; });
+    shown.sort((a, b) => a.ax - b.ax);
+    const sameRow = (a, b) => Math.abs(a.ay - b.ay) < (a.h + b.h) / 2;
     const hits = (a, b) => sameRow(a, b) && a.cx - a.w / 2 < b.cx + b.w / 2 + GAP && a.cx + a.w / 2 > b.cx - b.w / 2 - GAP;
-    // Sweep left to right: push each front right until it touches nothing already placed
     const placed = [];
-    for (const it of items) {
+    for (const it of shown) {
       let moved = true;
-      while (moved) {
+      let guard = 0;
+      while (moved && guard++ < 100) {
         moved = false;
         for (const o of placed) {
-          if (hits(it, o)) { it.cx = o.cx + o.w / 2 + GAP + it.w / 2; moved = true; }
+          const next = o.cx + o.w / 2 + GAP + it.w / 2 + 0.5; // the half pixel keeps rounding from looping forever
+          if (hits(it, o) && next > it.cx) { it.cx = next; moved = true; }
         }
       }
       placed.push(it);
     }
-    // Re-centre each run of touching fronts on its true positions, keep on-screen runs on screen
     const runs = [];
     for (const it of placed) {
       const run = runs.find((r) => r.some((o) => sameRow(o, it) && Math.abs(o.cx - it.cx) <= (o.w + it.w) / 2 + GAP + 1));
@@ -229,17 +264,34 @@
     }
     for (const r of runs) {
       if (r.length > 1) {
-        const shift = r.reduce((s, it) => s + it.x - it.cx, 0) / r.length;
-        r.forEach((it) => { it.cx += shift; });
-        const left = Math.min(...r.map((it) => it.cx - it.w / 2));
-        const right = Math.max(...r.map((it) => it.cx + it.w / 2));
-        const mid = (left + right) / 2;
-        if (mid >= 0 && mid <= W) {
-          const nudge = left < 8 ? 8 - left : right > W - 8 ? W - 8 - right : 0;
-          r.forEach((it) => { it.cx += nudge; });
+        const mid0 = r.reduce((sum, it) => sum + it.ax, 0) / r.length;
+        const width = r.reduce((sum, it) => sum + it.w, 0) + GAP * (r.length - 1);
+        if (width > W - 16) {
+          // Too many for one line: stack them in rows, like a little block of shops
+          const perRow = Math.max(1, Math.floor((W - 16 + GAP) / (Math.max(...r.map((it) => it.w)) + GAP)));
+          const baseY = Math.max(...r.map((it) => it.ay));
+          for (let row = 0; row * perRow < r.length; row++) {
+            const chunk = r.slice(row * perRow, (row + 1) * perRow);
+            const total = chunk.reduce((sum, it) => sum + it.w, 0) + GAP * (chunk.length - 1);
+            let left = Math.min(Math.max(mid0 - total / 2, 8), Math.max(8, W - 8 - total));
+            for (const it of chunk) {
+              it.cx = left + it.w / 2;
+              it.cy = baseY - row * (it.h + GAP);
+              left += it.w + GAP;
+            }
+          }
+        } else {
+          const shift = r.reduce((sum, it) => sum + it.ax - it.cx, 0) / r.length;
+          r.forEach((it) => { it.cx += shift; });
+          const left = Math.min(...r.map((it) => it.cx - it.w / 2));
+          const right = Math.max(...r.map((it) => it.cx + it.w / 2));
+          if ((left + right) / 2 >= 0 && (left + right) / 2 <= W) {
+            const nudge = left < 8 ? 8 - left : right > W - 8 ? W - 8 - right : 0;
+            r.forEach((it) => { it.cx += nudge; });
+          }
         }
       }
-      r.forEach((it) => markers.get(it.id).setOffset([Math.round(it.cx - it.x), 0]));
+      r.forEach((it) => markers.get(it.id).setOffset([Math.round(it.cx - it.x), Math.round(it.cy - it.y)]));
     }
   }
   const queueDeclutter = () => { if (!declutterQueued) { declutterQueued = true; setTimeout(declutter, 16); } };
@@ -312,8 +364,12 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "shop";
-      b.innerHTML = `<span class="shop__body"><img src="${front(c, true)}" alt="" decoding="async"></span><span class="shop__tag"></span>`;
-      b.addEventListener("click", (e) => { e.stopPropagation(); openSheet(c.id); });
+      b.innerHTML = `<span class="shop__body"><img src="${front(c, true)}" alt="" decoding="async"></span><span class="shop__tag"></span><span class="shop__count"></span>`;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (b._cluster) { zoomTo(b._cluster); return; }
+        openSheet(c.id);
+      });
       b.querySelector("img").addEventListener("load", queueDeclutter);
       const mk = new maplibregl.Marker({ element: b, anchor: "bottom" }).setLngLat([c.lng, c.lat]).addTo(map);
       pins.set(c.id, b);
@@ -378,6 +434,12 @@
     const lvl = c.laptop && c.laptop.level;
     const laptop = lvl === "stated" ? "laptop rule from the café" : lvl === "reported" ? "laptop info from reviews" : "laptop rule to check";
     return `<p class="sheet__source">Not tried yet · ${laptop}</p>`;
+  }
+
+  function zoomTo(ids) {
+    const b = new maplibregl.LngLatBounds();
+    ids.forEach((id) => { const c = cafes.find((x) => x.id === id); if (c) b.extend([c.lng, c.lat]); });
+    map.fitBounds(b, { padding: padding(), maxZoom: 17, duration: reduced ? 0 : 600 });
   }
 
   function openSheet(id) {
