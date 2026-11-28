@@ -37,7 +37,7 @@ window.PERCH = {
       area: "Queen's Park",
       address: "89 Salusbury Road, NW6 6NH",
       lat: 51.5358636, lng: -0.2051713,
-      facade: "facades/starbucks-salusbury",
+      facade: "facades/starbucks-salusbury-corner",
       hours: {
         mon: [["06:00", "20:00"]], tue: [["06:00", "20:00"]], wed: [["06:00", "20:00"]],
         thu: [["06:00", "20:00"]], fri: [["06:00", "20:00"]],
@@ -58,6 +58,21 @@ window.PERCH = {
         sat: [["07:00", "22:00"]], sun: [["07:00", "22:00"]]
       },
       laptop: { default: true }
+    },
+    {
+      id: "tempo",
+      name: "Tempo",
+      area: "Queen's Park",
+      address: "57-59 Lonsdale Road, NW6 6RA",
+      lat: 51.5363674, lng: -0.2051907,
+      facade: "facades/tempo",
+      hours: {
+        mon: [["07:00", "22:00"]], tue: [["07:00", "22:00"]], wed: [["07:00", "22:00"]],
+        thu: [["07:00", "22:00"]], fri: [["07:00", "22:00"]],
+        sat: [["07:00", "22:00"]], sun: [["07:00", "22:00"]]
+      },
+      laptop: { default: true },
+      note: "Café and bar of Tempo Golf Club"
     }
   ]
 };

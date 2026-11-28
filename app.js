@@ -190,6 +190,39 @@
   // ---------- Map ----------
   let map = null;
   const pins = new Map();
+  const markers = new Map();
+
+  // Fronts that would overlap on screen are set side by side, like houses on a street
+  let declutterQueued = false;
+  function declutter() {
+    declutterQueued = false;
+    if (!map) return;
+    const GAP = 6;
+    const items = cafes.map((c) => {
+      const el = pins.get(c.id);
+      const p = map.project([c.lng, c.lat]);
+      return { id: c.id, x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight };
+    }).sort((a, b) => a.x - b.x);
+    const groups = [];
+    for (const it of items) {
+      const g = groups.find((gr) => gr.some((o) => Math.abs(o.y - it.y) < (o.h + it.h) / 2 && Math.abs(o.x - it.x) < (o.w + it.w) / 2 + GAP));
+      if (g) g.push(it); else groups.push([it]);
+    }
+    for (const g of groups) {
+      if (g.length === 1) { markers.get(g[0].id).setOffset([0, 0]); continue; }
+      const total = g.reduce((sum, it) => sum + it.w, 0) + GAP * (g.length - 1);
+      const mid = g.reduce((sum, it) => sum + it.x, 0) / g.length;
+      const W = map.getContainer().clientWidth;
+      let left = mid - total / 2;
+      if (mid >= 0 && mid <= W) left = Math.min(Math.max(left, 8), Math.max(8, W - 8 - total)); // only nudge groups that are on screen
+      for (const it of g) {
+        const cx = left + it.w / 2;
+        markers.get(it.id).setOffset([Math.round(cx - it.x), 0]);
+        left += it.w + GAP;
+      }
+    }
+  }
+  const queueDeclutter = () => { if (!declutterQueued) { declutterQueued = true; requestAnimationFrame(declutter); } };
   const wide = () => window.matchMedia("(min-width: 900px)").matches;
   const front = (c, on) => `${c.facade}-${on ? "day" : "night"}.webp`;
 
@@ -240,8 +273,10 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on("style.load", quietMap);
+    map.on("move", queueDeclutter);
     map.on("load", () => {
       fit();
+      declutter();
       const a = document.querySelector(".maplibregl-ctrl-attrib");
       if (a) a.classList.remove("maplibregl-compact-show");
     });
@@ -252,8 +287,9 @@
       b.className = "shop";
       b.innerHTML = `<span class="shop__body"><img src="${front(c, true)}" alt="" decoding="async"></span><span class="shop__tag"></span>`;
       b.addEventListener("click", (e) => { e.stopPropagation(); openSheet(c.id); });
-      new maplibregl.Marker({ element: b, anchor: "bottom" }).setLngLat([c.lng, c.lat]).addTo(map);
+      const mk = new maplibregl.Marker({ element: b, anchor: "bottom" }).setLngLat([c.lng, c.lat]).addTo(map);
       pins.set(c.id, b);
+      markers.set(c.id, mk);
     }
   }
 
@@ -346,6 +382,7 @@
     el.empty.hidden = cafes.length > 0;
     renderPins();
     renderSheet();
+    queueDeclutter();
   }
 
   initMap();
