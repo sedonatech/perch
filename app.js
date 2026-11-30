@@ -291,8 +291,27 @@
           }
         }
       }
-      r.forEach((it) => markers.get(it.id).setOffset([Math.round(it.cx - it.x), Math.round(it.cy - it.y)]));
     }
+
+    // 3. Recentring a run can push it into its neighbour: a last sweep on the final spots
+    //    moves any front that still touches another to the right of it
+    const touches = (a, b) =>
+      a.cy - a.h < b.cy + GAP && b.cy - b.h < a.cy + GAP &&
+      a.cx - a.w / 2 < b.cx + b.w / 2 + GAP && a.cx + a.w / 2 > b.cx - b.w / 2 - GAP;
+    const final = [];
+    for (const it of shown.slice().sort((a, b) => a.cx - b.cx)) {
+      let moved = true;
+      let guard = 0;
+      while (moved && guard++ < 100) {
+        moved = false;
+        for (const o of final) {
+          const next = o.cx + o.w / 2 + GAP + it.w / 2 + 0.5;
+          if (touches(it, o) && next > it.cx) { it.cx = next; moved = true; }
+        }
+      }
+      final.push(it);
+    }
+    final.forEach((it) => markers.get(it.id).setOffset([Math.round(it.cx - it.x), Math.round(it.cy - it.y)]));
   }
   const queueDeclutter = () => { if (!declutterQueued) { declutterQueued = true; setTimeout(declutter, 16); } };
   const wide = () => window.matchMedia("(min-width: 900px)").matches;
