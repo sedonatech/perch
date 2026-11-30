@@ -458,7 +458,10 @@
   function zoomTo(ids) {
     const b = new maplibregl.LngLatBounds();
     ids.forEach((id) => { const c = cafes.find((x) => x.id === id); if (c) b.extend([c.lng, c.lat]); });
-    map.fitBounds(b, { padding: padding(), maxZoom: 17, duration: reduced ? 0 : 600 });
+    // Groups are screen cells, so a small zoom can regroup them bigger: every tap goes at least two steps closer
+    const cam = map.cameraForBounds(b, { padding: padding(), maxZoom: 17 });
+    const zoom = Math.min(17, Math.max(cam ? cam.zoom : 0, map.getZoom() + 2));
+    map.easeTo({ center: b.getCenter(), zoom, padding: padding(), duration: reduced ? 0 : 600 });
   }
 
   function openSheet(id) {
