@@ -193,127 +193,275 @@
   // ---------- Map ----------
   let map = null;
   const pins = new Map();
-  const markers = new Map();
 
-  // Fronts that would overlap on screen are set side by side, like houses on a street
-  let declutterQueued = false;
-  function declutter() {
-    declutterQueued = false;
-    if (!map) return;
-    const GAP = 6;
-    const CELL = 150;          // screen cell used to group fronts above street level
-    const STREET_ZOOM = 16.5;  // from here on every front is shown
-    const W = map.getContainer().clientWidth;
-    const { key, m } = ctx();
-    const all = cafes.map((c) => {
-      const el = pins.get(c.id);
-      const p = map.project([c.lng, c.lat]);
-      el.style.visibility = "";
-      el._cluster = null;
-      el.classList.remove("is-cluster");
-      el.querySelector(".shop__count").textContent = "";
-      return { c, el, id: c.id, x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight };
-    });
+  // ---------- Street: where every front stands ----------
+  // Everything is worked out on the map itself, never on the screen: the result depends on the
+  // zoom alone, so moving the map carries every front along and changes neither place nor group.
+  const GAP = 6;
+  const CELL = 150;          // side of a grouping cell, in px, at the zoom its step stands for
+  const STREET_ZOOM = 16.5;  // from here on every front is shown
+  const HYST = 0.1;          // how far past a step the zoom must go before the groups change
+  const STREET = 99;         // no grouping at all
+  const GLIDE = 0.16;        // rough time for a front to reach its place, in seconds
 
-    // 1. Above street level, fronts in the same screen cell fold into one front with a count
+  // The grouping step for a zoom, given the step in use: a hesitant pinch does not make groups flicker
+  function levelFor(zoom, current) {
+    const nearest = Math.min(16, Math.round(zoom));
+    if (current == null) return zoom >= STREET_ZOOM ? STREET : nearest;
+    if (current === STREET) return zoom < STREET_ZOOM - HYST ? nearest : STREET;
+    if (zoom >= STREET_ZOOM + HYST) return STREET;
+    if (Math.abs(zoom - current) > 0.5 + HYST) return nearest;
+    return current;
+  }
+
+  // items: [{ wx, wy (place on the map, 0 to 1), w, h (size on screen), score }]
+  // Returns, per item: { hidden, members, ax, ay (point of the map it is tied to), ox, oy (shift in px) }
+  function streetLayout(items, zoom, level, W) {
+    const scale = 512 * 2 ** zoom; // px per unit of map at this zoom
+    const all = items.map((it, i) => ({
+      i, x: it.wx * scale, y: it.wy * scale, w: it.w, h: it.h,
+      ax: it.wx * scale, ay: it.wy * scale, cx: 0, cy: 0, members: null,
+    }));
+    const leadOf = new Array(items.length).fill(-1);
+
+    // 1. Above street level, fronts in the same cell of the map fold into one front with a count.
+    //    Cells are tied to the map and double from one step to the next: zooming in only ever
+    //    splits a group, zooming out only ever merges two.
     let shown = all;
-    if (map.getZoom() < STREET_ZOOM) {
-      const score = (it) => (works(it.c, key, m) ? until(it.c, key, m) : -1);
+    if (level !== STREET) {
+      const side = CELL / (512 * 2 ** level);
       const cells = new Map();
-      for (const it of all) {
-        const k = `${Math.floor(it.x / CELL)}:${Math.floor(it.y / CELL)}`;
+      for (const n of all) {
+        const k = `${Math.floor(items[n.i].wx / side)}:${Math.floor(items[n.i].wy / side)}`;
         if (!cells.has(k)) cells.set(k, []);
-        cells.get(k).push(it);
+        cells.get(k).push(n);
       }
       shown = [];
       for (const g of cells.values()) {
         if (g.length === 1) { shown.push(g[0]); continue; }
-        const lead = g.slice().sort((a, b) => score(b) - score(a))[0];
-        g.forEach((it) => { if (it !== lead) it.el.style.visibility = "hidden"; });
-        lead.el._cluster = g.map((it) => it.id);
-        lead.el.classList.add("is-cluster");
-        lead.el.querySelector(".shop__count").textContent = String(g.length);
-        lead.ax = g.reduce((sum, it) => sum + it.x, 0) / g.length;
-        lead.ay = g.reduce((sum, it) => sum + it.y, 0) / g.length;
+        let lead = g[0];
+        for (const n of g) if (items[n.i].score > items[lead.i].score) lead = n;
+        for (const n of g) if (n !== lead) leadOf[n.i] = lead.i;
+        lead.members = g.map((n) => n.i);
+        lead.ax = g.reduce((sum, n) => sum + n.x, 0) / g.length;
+        lead.ay = g.reduce((sum, n) => sum + n.y, 0) / g.length;
         shown.push(lead);
       }
     }
 
     // 2. Whatever still touches is set side by side, like houses on a street
-    shown.forEach((it) => { it.ax = it.ax ?? it.x; it.ay = it.ay ?? it.y; it.cx = it.ax; it.cy = it.ay; });
-    shown.sort((a, b) => a.ax - b.ax);
+    for (const n of shown) { n.cx = n.ax; n.cy = n.ay; }
+    shown.sort((a, b) => a.ax - b.ax || a.i - b.i);
     const sameRow = (a, b) => Math.abs(a.ay - b.ay) < (a.h + b.h) / 2;
     const hits = (a, b) => sameRow(a, b) && a.cx - a.w / 2 < b.cx + b.w / 2 + GAP && a.cx + a.w / 2 > b.cx - b.w / 2 - GAP;
     const placed = [];
-    for (const it of shown) {
+    for (const n of shown) {
       let moved = true;
       let guard = 0;
       while (moved && guard++ < 100) {
         moved = false;
         for (const o of placed) {
-          const next = o.cx + o.w / 2 + GAP + it.w / 2 + 0.5; // the half pixel keeps rounding from looping forever
-          if (hits(it, o) && next > it.cx) { it.cx = next; moved = true; }
+          const next = o.cx + o.w / 2 + GAP + n.w / 2 + 0.5; // the half pixel keeps rounding from looping forever
+          if (hits(n, o) && next > n.cx) { n.cx = next; moved = true; }
         }
       }
-      placed.push(it);
+      placed.push(n);
     }
     const runs = [];
-    for (const it of placed) {
-      const run = runs.find((r) => r.some((o) => sameRow(o, it) && Math.abs(o.cx - it.cx) <= (o.w + it.w) / 2 + GAP + 1));
-      if (run) run.push(it); else runs.push([it]);
+    for (const n of placed) {
+      const run = runs.find((r) => r.some((o) => sameRow(o, n) && Math.abs(o.cx - n.cx) <= (o.w + n.w) / 2 + GAP + 1));
+      if (run) run.push(n); else runs.push([n]);
     }
     for (const r of runs) {
-      if (r.length > 1) {
-        const mid0 = r.reduce((sum, it) => sum + it.ax, 0) / r.length;
-        const width = r.reduce((sum, it) => sum + it.w, 0) + GAP * (r.length - 1);
-        if (width > W - 16) {
-          // Too many for one line: stack them in rows, like a little block of shops
-          const perRow = Math.max(1, Math.floor((W - 16 + GAP) / (Math.max(...r.map((it) => it.w)) + GAP)));
-          const baseY = Math.max(...r.map((it) => it.ay));
-          for (let row = 0; row * perRow < r.length; row++) {
-            const chunk = r.slice(row * perRow, (row + 1) * perRow);
-            const total = chunk.reduce((sum, it) => sum + it.w, 0) + GAP * (chunk.length - 1);
-            let left = Math.min(Math.max(mid0 - total / 2, 8), Math.max(8, W - 8 - total));
-            for (const it of chunk) {
-              it.cx = left + it.w / 2;
-              it.cy = baseY - row * (it.h + GAP);
-              left += it.w + GAP;
-            }
-          }
-        } else {
-          const shift = r.reduce((sum, it) => sum + it.ax - it.cx, 0) / r.length;
-          r.forEach((it) => { it.cx += shift; });
-          const left = Math.min(...r.map((it) => it.cx - it.w / 2));
-          const right = Math.max(...r.map((it) => it.cx + it.w / 2));
-          if ((left + right) / 2 >= 0 && (left + right) / 2 <= W) {
-            const nudge = left < 8 ? 8 - left : right > W - 8 ? W - 8 - right : 0;
-            r.forEach((it) => { it.cx += nudge; });
+      if (r.length < 2) continue;
+      const mid = r.reduce((sum, n) => sum + n.ax, 0) / r.length;
+      const total = r.reduce((sum, n) => sum + n.w, 0) + GAP * (r.length - 1);
+      if (total > W - 16) {
+        // Too many for one line: stack them in rows, like a little block of shops
+        const perRow = Math.max(1, Math.floor((W - 16 + GAP) / (Math.max(...r.map((n) => n.w)) + GAP)));
+        const baseY = Math.max(...r.map((n) => n.ay));
+        for (let row = 0; row * perRow < r.length; row++) {
+          const chunk = r.slice(row * perRow, (row + 1) * perRow);
+          const rowWidth = chunk.reduce((sum, n) => sum + n.w, 0) + GAP * (chunk.length - 1);
+          let left = mid - rowWidth / 2;
+          for (const n of chunk) {
+            n.cx = left + n.w / 2;
+            n.cy = baseY - row * (n.h + GAP);
+            left += n.w + GAP;
           }
         }
+      } else {
+        // The row stays centred on its cafés. It is never pushed back from the edge of the
+        // screen: that made fronts slide when the map was moved.
+        const shift = r.reduce((sum, n) => sum + n.ax - n.cx, 0) / r.length;
+        r.forEach((n) => { n.cx += shift; });
       }
     }
 
-    // 3. Recentring a run can push it into its neighbour: a last sweep on the final spots
+    // 3. Recentring a row can push it into its neighbour: a last sweep on the final spots
     //    moves any front that still touches another to the right of it
     const touches = (a, b) =>
       a.cy - a.h < b.cy + GAP && b.cy - b.h < a.cy + GAP &&
       a.cx - a.w / 2 < b.cx + b.w / 2 + GAP && a.cx + a.w / 2 > b.cx - b.w / 2 - GAP;
+    shown.sort((a, b) => a.cx - b.cx || a.i - b.i);
     const final = [];
-    for (const it of shown.slice().sort((a, b) => a.cx - b.cx)) {
+    for (const n of shown) {
       let moved = true;
       let guard = 0;
       while (moved && guard++ < 100) {
         moved = false;
         for (const o of final) {
-          const next = o.cx + o.w / 2 + GAP + it.w / 2 + 0.5;
-          if (touches(it, o) && next > it.cx) { it.cx = next; moved = true; }
+          const next = o.cx + o.w / 2 + GAP + n.w / 2 + 0.5;
+          if (touches(n, o) && next > n.cx) { n.cx = next; moved = true; }
         }
       }
-      final.push(it);
+      final.push(n);
     }
-    final.forEach((it) => markers.get(it.id).setOffset([Math.round(it.cx - it.x), Math.round(it.cy - it.y)]));
+
+    const places = items.map(() => null);
+    for (const n of shown) {
+      places[n.i] = { hidden: false, members: n.members, ax: n.ax / scale, ay: n.ay / scale, ox: n.cx - n.ax, oy: n.cy - n.ay };
+    }
+    // A folded front waits exactly where its group stands, ready to come out of it
+    leadOf.forEach((lead, i) => { if (lead >= 0) places[i] = { ...places[lead], hidden: true, members: null }; });
+    return places;
   }
-  const queueDeclutter = () => { if (!declutterQueued) { declutterQueued = true; setTimeout(declutter, 16); } };
+
+  // Brings a value to its target the way a hand would: gentle start, gentle stop, never past it
+  // (no bounce). The target can change on the way. s.v is the speed, kept per value.
+  function glide(current, target, s, dt) {
+    const omega = 2 / GLIDE;
+    const x = omega * dt;
+    const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = current - target;
+    const push = (s.v + omega * change) * dt;
+    s.v = (s.v - omega * push) * decay;
+    let out = target + (change + push) * decay;
+    if ((target - current > 0) === (out > target)) { out = target; s.v = 0; }
+    return out;
+  }
+
+  const slots = [];           // one per café, in list order
+  const scores = new Map();   // café id -> how long laptops stay OK (the longest leads its group)
+  let level = null;           // grouping step in use
+  let laidZoom = -1;
+  let laidLevel = null;
+  let stale = true;           // labels, sizes or the list changed: work the places out again
+  let settled = false;        // false while the fronts are still loading: no gliding yet
+  let gliding = false;
+  let lastStep = 0;
+  let raf = 0;
+  let queued = false;
+  let fine = false;           // fronts drawn between pixels while they move, on whole pixels at rest
+
+  // Asks streetLayout where every front stands at this zoom
+  function place(zoom, lvl) {
+    const W = map.getContainer().clientWidth;
+    const items = slots.map((s) => {
+      s.w = s.el.offsetWidth;
+      s.h = s.el.offsetHeight;
+      return { wx: s.wx, wy: s.wy, w: s.w, h: s.h, score: scores.get(s.c.id) ?? -1 };
+    });
+    const places = streetLayout(items, zoom, lvl, W);
+    slots.forEach((s, i) => {
+      const p = places[i];
+      s.hidden = p.hidden;
+      s.ax = p.ax; s.ay = p.ay; s.ox = p.ox; s.oy = p.oy;
+      const ids = p.members ? p.members.map((j) => slots[j].c.id) : null;
+      s.el._cluster = ids;
+      s.el._hidden = p.hidden;
+      if (!!ids !== s.grouped) { s.grouped = !!ids; s.el.classList.toggle("is-cluster", s.grouped); }
+      // A count that fades out keeps its number until it is gone
+      if (ids && s.count !== ids.length) { s.count = ids.length; s.countEl.textContent = String(ids.length); }
+    });
+    laidZoom = zoom;
+    laidLevel = lvl;
+    stale = false;
+  }
+
+  function setFine(on) {
+    if (fine === on || !slots.length || typeof slots[0].mk.setSubpixelPositioning !== "function") return;
+    fine = on;
+    for (const s of slots) s.mk.setSubpixelPositioning(on);
+    if (!on) for (const s of slots) if (s.seen) s.mk.setOffset([s.sox, s.soy]); // back on whole pixels
+  }
+
+  // One frame of the street. A front is drawn at a point of the map plus a shift on screen: moving
+  // the map carries it along. When the zoom changes its place or its group, it glides there and
+  // fades, it never jumps.
+  function step() {
+    if (!map || !slots.length) return;
+    const zoom = map.getZoom();
+    level = levelFor(zoom, level);
+    if (stale || level !== laidLevel || Math.abs(zoom - laidZoom) > 0.0002) place(zoom, level);
+
+    const now = performance.now() / 1000;
+    const dt = gliding ? Math.min(0.05, Math.max(0, now - lastStep)) : 1 / 60;
+    lastStep = now;
+    const direct = reduced || !settled;
+    const scale = 512 * 2 ** zoom;
+    let still = false;
+    if (gliding || map.isZooming()) setFine(true);
+
+    for (const s of slots) {
+      const wanted = s.hidden ? 0 : 1;
+      if (!s.placed || direct) {
+        s.placed = true;
+        s.sax = s.ax; s.say = s.ay; s.sox = s.ox; s.soy = s.oy; s.sa = wanted;
+        s.vax.v = s.vay.v = s.vox.v = s.voy.v = s.va.v = 0;
+      } else {
+        const far = Math.abs(s.ax - s.sax) * scale > 0.3 || Math.abs(s.ay - s.say) * scale > 0.3 ||
+          Math.abs(s.ox - s.sox) > 0.3 || Math.abs(s.oy - s.soy) > 0.3;
+        if (far) {
+          s.sax = glide(s.sax, s.ax, s.vax, dt);
+          s.say = glide(s.say, s.ay, s.vay, dt);
+          s.sox = glide(s.sox, s.ox, s.vox, dt);
+          s.soy = glide(s.soy, s.oy, s.voy, dt);
+          still = true;
+        } else {
+          s.sax = s.ax; s.say = s.ay; s.sox = s.ox; s.soy = s.oy;
+          s.vax.v = s.vay.v = s.vox.v = s.voy.v = 0;
+        }
+        if (Math.abs(wanted - s.sa) > 0.02) {
+          s.sa = glide(s.sa, wanted, s.va, dt);
+          still = true;
+        } else {
+          s.sa = wanted;
+          s.va.v = 0;
+        }
+      }
+
+      const seen = s.sa > 0;
+      if (seen !== s.seen) { s.seen = seen; s.el.style.visibility = seen ? "" : "hidden"; }
+      if (!seen) continue;
+      if (s.dax !== s.sax || s.day !== s.say) {
+        s.dax = s.sax; s.day = s.say;
+        s.mk.setLngLat(new maplibregl.MercatorCoordinate(s.sax, s.say, 0).toLngLat());
+      }
+      if (s.dox !== s.sox || s.doy !== s.soy) {
+        s.dox = s.sox; s.doy = s.soy;
+        s.mk.setOffset([s.sox, s.soy]);
+      }
+      if (s.da !== s.sa) {
+        s.da = s.sa;
+        s.mk.setOpacity(String(Math.round(s.sa * 1000) / 1000));
+      }
+    }
+
+    gliding = still;
+    if (still) {
+      setFine(true);
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; step(); });
+    } else if (!map.isMoving()) {
+      setFine(false);
+    }
+  }
+
+  // Something other than the camera changed (labels, sizes, the list): work the places out again
+  const layoutStreet = () => {
+    stale = true;
+    if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; step(); }); }
+  };
   const wide = () => window.matchMedia("(min-width: 900px)").matches;
   const front = (c, on) => `${c.facade}-${on ? "day" : "night"}.webp`;
 
@@ -369,12 +517,14 @@
       const h = Math.round(Math.min(64, Math.max(34, 34 + (map.getZoom() - 11) * 15)));
       document.documentElement.style.setProperty("--fh", `${h}px`);
     };
-    map.on("zoom", sizeFronts);
+    // Places depend on the zoom alone: nothing to work out again when the map is only moved
+    map.on("zoom", () => { sizeFronts(); step(); });
+    map.on("moveend", step);
+    map.on("resize", layoutStreet);
     sizeFronts();
-    map.on("move", queueDeclutter);
     map.on("load", () => {
       fit();
-      declutter();
+      layoutStreet();
       const a = document.querySelector(".maplibregl-ctrl-attrib");
       if (a) a.classList.remove("maplibregl-compact-show");
     });
@@ -386,14 +536,35 @@
       b.innerHTML = `<span class="shop__body"><img src="${front(c, true)}" alt="" decoding="async"></span><span class="shop__tag"></span><span class="shop__count"></span>`;
       b.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (b._hidden) return; // folding into its group: not a target any more
         if (b._cluster) { zoomTo(b._cluster); return; }
         openSheet(c.id);
       });
-      b.querySelector("img").addEventListener("load", queueDeclutter);
+      const img = b.querySelector("img");
+      const arrived = () => { if (!img._counted) { img._counted = true; if (--loading <= 0) settle(); } };
+      img.addEventListener("load", () => { arrived(); layoutStreet(); });
+      img.addEventListener("error", arrived);
       const mk = new maplibregl.Marker({ element: b, anchor: "bottom" }).setLngLat([c.lng, c.lat]).addTo(map);
       pins.set(c.id, b);
-      markers.set(c.id, mk);
+      const at = maplibregl.MercatorCoordinate.fromLngLat([c.lng, c.lat]);
+      slots.push({
+        c, el: b, mk, countEl: b.querySelector(".shop__count"), wx: at.x, wy: at.y, w: 0, h: 0,
+        hidden: false, grouped: false, count: 0, placed: false, seen: true,
+        ax: at.x, ay: at.y, ox: 0, oy: 0,          // where it should stand
+        sax: at.x, say: at.y, sox: 0, soy: 0, sa: 1, // where it is drawn right now
+        vax: { v: 0 }, vay: { v: 0 }, vox: { v: 0 }, voy: { v: 0 }, va: { v: 0 },
+        dax: at.x, day: at.y, dox: 0, doy: 0, da: 1,
+      });
     }
+    // Fronts are set down directly while they load, and only glide once the street is in place
+    setTimeout(settle, 5000);
+  }
+  let loading = cafes.length;
+  function settle() {
+    if (settled) return;
+    stale = true;
+    step();
+    settled = true;
   }
 
   function renderPins() {
@@ -402,6 +573,7 @@
       const b = pins.get(c.id);
       if (!b) continue;
       const on = works(c, key, m);
+      scores.set(c.id, on ? until(c, key, m) : -1);
       const img = b.querySelector("img");
       const src = front(c, on);
       if (img.getAttribute("src") !== src) img.setAttribute("src", src);
@@ -458,7 +630,7 @@
   function zoomTo(ids) {
     const b = new maplibregl.LngLatBounds();
     ids.forEach((id) => { const c = cafes.find((x) => x.id === id); if (c) b.extend([c.lng, c.lat]); });
-    // Groups are screen cells, so a small zoom can regroup them bigger: every tap goes at least two steps closer
+    // Every tap goes at least two steps closer: the group opens on the way, its fronts glide out of it
     const cam = map.cameraForBounds(b, { padding: padding(), maxZoom: 17 });
     const zoom = Math.min(17, Math.max(cam ? cam.zoom : 0, map.getZoom() + 2));
     map.easeTo({ center: b.getCenter(), zoom, padding: padding(), duration: reduced ? 0 : 600 });
@@ -505,7 +677,7 @@
     el.empty.hidden = cafes.length > 0;
     renderPins();
     renderSheet();
-    queueDeclutter();
+    layoutStreet();
   }
 
   initMap();
