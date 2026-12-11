@@ -19,6 +19,16 @@
         "rules": []
       },
       "tried": true
+    },
+    "daylesford": {
+      "updated": "2026-12-11T13:55:37Z",
+      "laptop": {
+        "default": true,
+        "level": "mine",
+        "rules": []
+      },
+      "note": "Laptops 30 minutes per person.",
+      "tried": true
     }
   }
 }
