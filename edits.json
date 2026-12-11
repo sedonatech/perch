@@ -10,6 +10,15 @@
       },
       "note": "Café and bar of Tempo Golf Club. Very few seats.",
       "tried": true
+    },
+    "how-matcha": {
+      "updated": "2026-12-11T12:25:21Z",
+      "laptop": {
+        "default": true,
+        "level": "mine",
+        "rules": []
+      },
+      "tried": true
     }
   }
 }
