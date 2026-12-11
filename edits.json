@@ -1,1 +1,15 @@
-{"version":1,"cafes":{}}
+{
+  "version": 1,
+  "cafes": {
+    "tempo": {
+      "updated": "2026-12-11T12:23:10Z",
+      "laptop": {
+        "default": true,
+        "level": "mine",
+        "rules": []
+      },
+      "note": "Café and bar of Tempo Golf Club. Very few seats.",
+      "tried": true
+    }
+  }
+}
