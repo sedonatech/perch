@@ -621,8 +621,9 @@
 
   // Where the facts come from: never present found-online facts as tried ones
   function provenance(c) {
-    if (c.tried !== false) return "";
     const lvl = c.laptop && c.laptop.level;
+    if (lvl === "mine") return `<p class="sheet__source">${c.tried === false ? "Not tried yet · laptop" : "Laptop"} rule from you</p>`;
+    if (c.tried !== false) return "";
     const laptop = lvl === "stated" ? "laptop rule from the café" : lvl === "reported" ? "laptop info from reviews" : "laptop rule to check";
     return `<p class="sheet__source">Not tried yet · ${laptop}</p>`;
   }
@@ -680,6 +681,30 @@
     layoutStreet();
   }
 
+  // ---------- Her own edits ----------
+  // Made from her iPhone and saved in edits.json, on top of cafes.js: a field she set replaces the café's own.
+  const original = new Map(cafes.map((c) => [c.id, { laptop: c.laptop, note: c.note, tried: c.tried }]));
+  function applyEdits(edits) {
+    const all = (edits && typeof edits.cafes === "object" && edits.cafes) || {};
+    for (const c of cafes) {
+      const base = original.get(c.id);
+      const e = all[c.id] && typeof all[c.id] === "object" ? all[c.id] : {};
+      c.laptop = e.laptop && typeof e.laptop === "object" ? e.laptop : base.laptop;
+      c.note = typeof e.note === "string" ? e.note || undefined : base.note;
+      c.tried = typeof e.tried === "boolean" ? e.tried : base.tried;
+    }
+  }
+  async function loadEdits() {
+    try {
+      const r = await fetch(`edits.json?t=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) return;
+      applyEdits(await r.json());
+      render();
+    } catch (_) { /* no edits yet, or offline: the list stays as it is */ }
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") loadEdits(); });
+
   initMap();
   render();
+  loadEdits();
 })();
